@@ -898,6 +898,12 @@ async function pickFile(){
 }
 
 async function refreshBase(){
+  if (!state.user){
+    toast('Faca login para atualizar a base.', true);
+    document.getElementById('login-form').style.display = 'flex';
+    document.getElementById('login-email').focus();
+    return;
+  }
   const btn = document.getElementById('btn-refresh');
   btn.disabled = true;
   showProgress();
@@ -1178,7 +1184,7 @@ document.getElementById('btn-logout').addEventListener('click', async () => {
 
 /* Estado inicial */
 document.getElementById('page-title').childNodes[0].textContent = 'Resumo Executivo ';
-document.getElementById('btn-refresh').title = 'Processa um arquivo .xlsx local. Se voce estiver logado, publica automaticamente no Supabase para todos verem; senao fica so como pre-visualizacao neste navegador.';
+document.getElementById('btn-refresh').title = 'Requer login. Processa um arquivo .xlsx local e publica automaticamente no Supabase para todos verem.';
 initAuth();
 loadFromSupabase();
 </script>
