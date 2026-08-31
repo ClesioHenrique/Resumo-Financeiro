@@ -226,7 +226,11 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;}
         </div>
         <div class="filter-field">
           <label>Fornecedor</label>
-          <select id="f-fornecedor" multiple size="1"></select>
+          <div class="ms-dropdown" id="ms-fornecedor">
+            <button type="button" class="ms-toggle" id="ms-fornecedor-toggle">Todos <span class="ms-arrow">&#9662;</span></button>
+            <div class="ms-panel" id="ms-fornecedor-panel"></div>
+          </div>
+          <select id="f-fornecedor" multiple style="display:none;"></select>
         </div>
         <div class="filter-field">
           <label>FAD / FIA / Rateio</label>
@@ -622,7 +626,7 @@ function populateFilters(){
   const c = state.consolidado;
   fillMsDropdown('projeto', distinctSorted(c,'projeto'));
   fillMsDropdown('contrato', distinctSorted(c,'contrato'));
-  fillSelect('f-fornecedor', distinctSorted(c,'fornecedor'));
+  fillMsDropdown('fornecedor', distinctSorted(c,'fornecedor'));
   fillSelectSingle('f-fadfiarat', distinctSorted(c,'fadfiarat'), 'Todos');
   const meses = distinctSorted(c,'mesano',(a,b)=>mesAnoSortKey(a)-mesAnoSortKey(b));
   fillSelectSingle('f-mesano-de', meses, '--');
@@ -667,7 +671,7 @@ function syncMsDropdown(id){
   panel.querySelectorAll('input[type=checkbox]').forEach(cb=>{ cb.checked = selectedVals.has(cb.value); });
   updateMsToggleLabel(id);
 }
-['projeto','contrato'].forEach(id=>{
+['projeto','contrato','fornecedor'].forEach(id=>{
   document.getElementById('ms-'+id+'-toggle').addEventListener('click', e=>{
     e.stopPropagation();
     const panel = document.getElementById('ms-'+id+'-panel');
@@ -902,7 +906,7 @@ document.querySelectorAll('.filters select').forEach(sel=>sel.addEventListener('
 document.getElementById('btn-clear-filters').addEventListener('click', ()=>{
   document.querySelectorAll('.filters select[multiple]').forEach(s=>Array.from(s.options).forEach(o=>o.selected=false));
   ['f-faturado','f-fadfiarat','f-mesano-de','f-mesano-ate'].forEach(id=>document.getElementById(id).value = '');
-  ['projeto','contrato'].forEach(id=>syncMsDropdown(id));
+  ['projeto','contrato','fornecedor'].forEach(id=>syncMsDropdown(id));
   if (state.consolidado.length) applyFiltersAndRender();
 });
 
