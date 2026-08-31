@@ -67,6 +67,13 @@ button{font-family:inherit;}
 .filter-clear{align-self:flex-end;}
 .filter-summary{font-size:11.5px;color:var(--text-muted);padding-top:2px;}
 
+.auth-box{position:relative;display:inline-flex;align-items:center;}
+.login-form{position:absolute;top:calc(100% + 6px);right:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow-lg);padding:12px;display:flex;flex-direction:column;gap:6px;width:220px;z-index:50;}
+.login-form input{padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12.5px;}
+.login-error{font-size:11px;color:var(--danger);}
+.auth-status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);}
+.auth-status #auth-user-email{font-weight:600;color:var(--primary);}
+
 /* ---------- PROGRESS PANEL ---------- */
 #progress-panel{display:none;background:#fff;border-bottom:1px solid var(--border);padding:14px 22px;}
 #progress-panel.show{display:block;}
@@ -167,6 +174,19 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;}
           <span class="last-update" id="last-update">Nenhuma base carregada ainda.</span>
         </div>
         <div class="actions">
+          <div class="auth-box" id="auth-box">
+            <button class="btn btn-outline" id="btn-login-toggle">&#128274; Entrar</button>
+            <div class="login-form" id="login-form" style="display:none;">
+              <input type="email" id="login-email" placeholder="e-mail" autocomplete="username">
+              <input type="password" id="login-password" placeholder="senha" autocomplete="current-password">
+              <button class="btn btn-primary" id="btn-login-submit">Entrar</button>
+              <span class="login-error" id="login-error"></span>
+            </div>
+            <div class="auth-status" id="auth-status" style="display:none;">
+              <span id="auth-user-email"></span>
+              <button class="btn btn-outline" id="btn-logout">Sair</button>
+            </div>
+          </div>
           <button class="btn btn-primary" id="btn-refresh">&#8635; Atualizar Base</button>
           <button class="btn btn-outline" id="btn-export-excel">&#8615; Exportar Excel</button>
           <button class="btn btn-outline" id="btn-export-pdf">&#8615; Exportar PDF</button>
@@ -353,7 +373,8 @@ const state = {
   agg: null,             // agregados calculados sobre a base filtrada
   lastUpdate: null,
   fileName: null,
-  worker: null
+  worker: null,
+  user: null            // usuario Supabase autenticado (null = deslogado)
 };
 window.__fsHandle = null;
 
@@ -959,11 +980,26 @@ function processBuffer(buffer, fileName, btn){
       applyFiltersAndRender();
       document.getElementById('last-update').textContent = 'Ultima atualizacao: '+state.lastUpdate.toLocaleString('pt-BR')+' — '+msg.meta.usedRows.toLocaleString('pt-BR')+' linhas processadas';
       document.getElementById('foot-filename').textContent = fileName;
-      log('Dashboard atualizado com sucesso.', 'ok');
-      toast('Base atualizada com sucesso: '+fmtInt(msg.meta.usedRows)+' linhas processadas.');
-      btn.disabled = false;
+      log('Dados processados localmente com sucesso.', 'ok');
       worker.terminate();
-      setTimeout(hideProgress, 2000);
+      (async () => {
+        if (state.user){
+          try {
+            await publishToSupabase(state.consolidado, fileName, msg.meta.usedRows);
+            document.getElementById('last-update').textContent = 'Ultima atualizacao (Supabase): '+state.lastUpdate.toLocaleString('pt-BR')+' — '+msg.meta.usedRows.toLocaleString('pt-BR')+' linhas processadas';
+            document.getElementById('foot-filename').textContent = fileName + ' (via Supabase)';
+            toast('Base atualizada e publicada no Supabase: '+fmtInt(msg.meta.usedRows)+' linhas.');
+          } catch(e){
+            log('ERRO ao publicar no Supabase: '+(e.message||e), 'err');
+            toast('Processado localmente, mas falhou ao publicar no Supabase.', true);
+          }
+        } else {
+          log('Voce nao esta logado — dados ficam apenas nesta pre-visualizacao local, nao foram publicados no Supabase.');
+          toast('Base processada localmente (pre-visualizacao). Faca login para publicar.');
+        }
+        btn.disabled = false;
+        setTimeout(hideProgress, 2000);
+      })();
     }
   };
   worker.onerror = err => {
@@ -1064,9 +1100,86 @@ async function loadFromSupabase(){
   }
 }
 
+/* ============================================================
+   SUPABASE — publicacao (somente usuarios autenticados)
+   ============================================================ */
+async function publishToSupabase(rows, fileName, rowsProcessed){
+  log('Publicando no Supabase (usuario: '+state.user.email+')...');
+  const { error: delErr } = await supabaseClient.from('faturamento_consolidado').delete().gt('id', 0);
+  if (delErr) throw delErr;
+  const batchSize = 500;
+  for (let i=0; i<rows.length; i+=batchSize){
+    const batch = rows.slice(i, i+batchSize).map(r => ({
+      contrato:r.contrato, fornecedor:r.fornecedor, item:r.item, tipo:r.tipo, projeto:r.projeto,
+      mesano:r.mesano, faturado:r.faturado, fadfiarat:r.fadfiarat, valor:r.valor, qtd:r.qtd
+    }));
+    const { error } = await supabaseClient.from('faturamento_consolidado').insert(batch);
+    if (error) throw error;
+    log('Lote '+(i+1)+'-'+Math.min(i+batchSize, rows.length)+' / '+rows.length+' publicado.');
+  }
+  const { error: metaErr } = await supabaseClient.from('faturamento_meta').upsert({
+    id:1, last_update:new Date().toISOString(), file_name:fileName, rows_processed:rowsProcessed
+  });
+  if (metaErr) throw metaErr;
+  log('Publicacao no Supabase concluida.', 'ok');
+}
+
+/* ============================================================
+   SUPABASE AUTH — login / logout
+   ============================================================ */
+function renderAuthUI(){
+  const toggle = document.getElementById('btn-login-toggle');
+  const form = document.getElementById('login-form');
+  const status = document.getElementById('auth-status');
+  if (state.user){
+    toggle.style.display = 'none';
+    form.style.display = 'none';
+    status.style.display = 'flex';
+    document.getElementById('auth-user-email').textContent = state.user.email;
+  } else {
+    toggle.style.display = 'inline-flex';
+    status.style.display = 'none';
+  }
+}
+async function initAuth(){
+  if (!supabaseClient) return;
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  state.user = session ? session.user : null;
+  renderAuthUI();
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    state.user = session ? session.user : null;
+    renderAuthUI();
+  });
+}
+document.getElementById('btn-login-toggle').addEventListener('click', () => {
+  const form = document.getElementById('login-form');
+  form.style.display = form.style.display === 'none' ? 'flex' : 'none';
+});
+document.getElementById('btn-login-submit').addEventListener('click', async () => {
+  const email = document.getElementById('login-email').value.trim();
+  const password = document.getElementById('login-password').value;
+  const errEl = document.getElementById('login-error');
+  errEl.textContent = '';
+  if (!email || !password){ errEl.textContent = 'Preencha e-mail e senha.'; return; }
+  const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+  if (error){ errEl.textContent = 'Login invalido.'; return; }
+  state.user = data.user;
+  document.getElementById('login-password').value = '';
+  document.getElementById('login-form').style.display = 'none';
+  renderAuthUI();
+  toast('Login realizado: '+state.user.email);
+});
+document.getElementById('btn-logout').addEventListener('click', async () => {
+  await supabaseClient.auth.signOut();
+  state.user = null;
+  renderAuthUI();
+  toast('Voce saiu da conta.');
+});
+
 /* Estado inicial */
 document.getElementById('page-title').childNodes[0].textContent = 'Resumo Executivo ';
-document.getElementById('btn-refresh').title = 'Processa um arquivo .xlsx local (pre-visualizacao neste navegador). Para publicar os dados no Supabase para todos verem, peça a atualizacao oficial.';
+document.getElementById('btn-refresh').title = 'Processa um arquivo .xlsx local. Se voce estiver logado, publica automaticamente no Supabase para todos verem; senao fica so como pre-visualizacao neste navegador.';
+initAuth();
 loadFromSupabase();
 </script>
 </body>
